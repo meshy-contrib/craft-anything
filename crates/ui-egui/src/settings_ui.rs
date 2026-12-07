@@ -1538,6 +1538,22 @@ fn builds(app: &mut CraftApp, ui: &mut Ui) {
             }
         });
     });
+    one_control(ui, "3D model", "What 3D models are made with.", |ui| {
+        let current = table.model_3d(a.model_3d.as_deref()).or_else(|_| table.model_3d(None)).map(|m| m.name.clone()).unwrap_or_default();
+        widgets::dropdown("model-3d").selected_text(current).show_ui(ui, |ui| {
+            for m in table.models_3d() {
+                let cost = m.cost(true);
+                let label = format!("{} · {} {}", m.name, crate::usage::asset_cost_words(cost), tr("a model"));
+                let on = a.model_3d.as_deref() == Some(m.id.as_str());
+                let item = widgets::menu_item(ui, on, label);
+                let item = if m.licence.is_empty() { item } else { item.on_hover_text(&m.licence) };
+                if item.clicked() && !on {
+                    a.model_3d = Some(m.id.clone());
+                    changed = true;
+                }
+            }
+        });
+    });
     if table.image_model(app.settings.assets.image_model.as_deref()).is_ok_and(|m| m.id == craft_anything_engines::assets::comfyui::ID) {
         changed |= comfy_rows(app, ui);
     }

@@ -1,6 +1,6 @@
 //! Generated game assets: pictures (textures, skies, concept art) and game-ready 3D models, made
 //! by a paid provider. Each provider is an [`AssetProvider`]; an [`AssetProviders`] registry holds
-//! them (built in: [`fal::Fal`]). The models and their prices come from the `assets.toml` table
+//! them (built in: [`fal::Fal`], [`meshy::Meshy`]). The models and their prices come from the `assets.toml` table
 //! ([`Catalogue`]), so a cost is known before anything is spent, and every generation reports
 //! what it cost. Audio would be one more [`AssetRequest`] variant and table.
 
@@ -10,6 +10,7 @@ pub mod comfyui;
 /// reached it before failing), so the caller can count the cost.
 pub const BILLED: &str = "billed";
 pub mod fal;
+pub mod meshy;
 
 use craft_anything_evidence::{ErrorCode, ToolError};
 use serde::Deserialize;
@@ -321,9 +322,9 @@ impl Default for AssetProviders {
 }
 
 impl AssetProviders {
-    /// fal.ai.
+    /// fal.ai and Meshy.
     pub fn built_in() -> AssetProviders {
-        AssetProviders { providers: vec![Arc::new(fal::Fal::default())] }
+        AssetProviders { providers: vec![Arc::new(fal::Fal::default()), Arc::new(meshy::Meshy::default())] }
     }
 
     /// Add a provider, or replace the one with the same id.
@@ -381,6 +382,12 @@ mod tests {
             // ComfyUI is added by the engine from the person's settings (it has an address to set).
             assert!(AssetProviders::built_in().get(&m.provider).is_some() || m.provider == comfyui::ID, "{} names an unknown provider", m.id);
         }
+        for m in t.models_3d() {
+            assert!(AssetProviders::built_in().get(&m.provider).is_some(), "{} names an unknown provider", m.id);
+        }
+        let meshy = t.model_3d(Some("meshy-latest")).unwrap();
+        assert_eq!((meshy.provider.as_str(), meshy.endpoint.as_str()), (meshy::ID, "openapi/v2/image-to-3d"));
+        assert_eq!((meshy.cost(true), meshy.cost(false), meshy.faces()), (0.60, 0.40, 100..=300_000));
         let comfy = t.image_model(Some("comfyui")).unwrap();
         assert_eq!((comfy.cost(Shape::Square), comfy.cost(Shape::Wide)), (0.0, 0.0), "a server of your own costs nothing");
         assert!(!comfy.endpoint.is_empty() && comfy.name.contains("your server"));
@@ -452,7 +459,7 @@ mod tests {
             }
         }
         let mut r = AssetProviders::built_in();
-        assert_eq!(r.ids(), vec!["fal"]);
+        assert_eq!(r.ids(), vec!["fal", "meshy"]);
         let mut m = Catalogue::fallback().image_model(None).unwrap().clone();
         m.provider = "stub".into();
         let req = AssetRequest::Image { model: &m, prompt: "a crate", shape: Shape::Square };

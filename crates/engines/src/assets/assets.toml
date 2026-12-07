@@ -1,8 +1,9 @@
 # The models Craft Anything generates game assets with, and what each one costs (US dollars, the
-# provider's listed prices). `provider` names an asset provider in the registry (`fal`), and
+# provider's listed prices). `provider` names an asset provider in the registry (`fal`, `meshy`), and
 # `endpoint` is the model's address at that provider. The `[default]` table picks the model used
-# when Settings names none; `[assets] image_model` in config.toml picks another picture model by
-# its `id`. A table that doesn't parse falls back to the built-in defaults (a test keeps it parsing).
+# when Settings names none; `[assets] image_model` and `[assets] model_3d` in config.toml pick
+# another model by its `id`. A table that doesn't parse falls back to the built-in defaults (a test
+# keeps it parsing).
 
 [default]
 image = "nano-banana-pro"
@@ -60,3 +61,14 @@ endpoint = "tripo3d/p1/image-to-3d"
 usd = 0.40
 textured_usd = 0.50
 faces = [48, 20000]
+
+# Checked against Meshy API v2 pricing on 2026-12-07: 20 credits untextured, 30 credits textured
+# (Pro plan $20 / 1,000 credits ≈ $0.02/credit). Uses `ai_model: "latest"` with remeshing.
+[[model_3d]]
+id = "meshy-latest"
+provider = "meshy"
+name = "Meshy (latest)"
+endpoint = "openapi/v2/image-to-3d"
+usd = 0.40
+textured_usd = 0.60
+faces = [100, 300000]

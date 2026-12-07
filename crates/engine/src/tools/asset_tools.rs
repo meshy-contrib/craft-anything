@@ -233,16 +233,17 @@ fn within_budget(ctx: &mut Ctx<'_>, inbox: &Inbox, ws: &mut Workspace, cost: f64
 /// A model failure after a picture was made and paid for: hand the saved picture back as `image`
 /// so a retry doesn't pay for another one. Only a rate limit is wrapped; a call that supplied an
 /// image, or a picture that was never saved, keeps its own guidance.
-fn model_failed_after_picture(e: ToolError, picture: &Value) -> ToolError {
+fn model_failed_after_picture(e: ToolError, picture: &Value, provider_name: &str) -> ToolError {
     let Some(picture) = picture.as_str() else { return e };
     let rate_limited = e.code == ErrorCode::OverLimit && e.details.as_ref().and_then(|d| d.get("status")).and_then(Value::as_u64) == Some(429);
     if !rate_limited {
         return e;
     }
     let image = if picture.starts_with("app/") { picture.to_string() } else { format!("app/{picture}") };
-    let mut err = ToolError::new(ErrorCode::OverLimit, format!("The 3D model hit fal.ai's rate limit after the picture was made and paid for: {}", e.message))
-        .with_remediation(format!("Set image to {image} and try again: the picture is already saved and paid for, so the retry won't make another one."))
-        .with_details(json!({"image": image}));
+    let mut err =
+        ToolError::new(ErrorCode::OverLimit, format!("The 3D model hit {provider_name}'s rate limit after the picture was made and paid for: {}", e.message))
+            .with_remediation(format!("Set image to {image} and try again: the picture is already saved and paid for, so the retry won't make another one."))
+            .with_details(json!({"image": image}));
     err.retryable = false;
     err
 }
@@ -335,7 +336,7 @@ fn assets_model_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput,
     let textured = p.textured.unwrap_or(true);
     let faces = p.faces.unwrap_or(DEFAULT_FACES);
     let catalogue = Catalogue::built_in();
-    let model = catalogue.model_3d(None)?;
+    let model = catalogue.model_3d(ctx.session.settings.assets.model_3d.as_deref())?;
     let range = model.faces();
     if !range.contains(&faces) {
         return Err(ToolError::invalid(format!("faces must be {} to {}", range.start(), range.end())));
@@ -390,7 +391,7 @@ fn assets_model_generate(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput,
     ctx.report(None, "Turning it into a 3D model (a minute or two)…");
     let g = provider
         .generate(&key, &AssetRequest::Model3d { model, image_url: &url, textured, faces })
-        .map_err(|e| model_failed_after_picture(charge_if_billed(&j.ws, "model", &made_from, model_estimate, e), &picture))?;
+        .map_err(|e| model_failed_after_picture(charge_if_billed(&j.ws, "model", &made_from, model_estimate, e), &picture, provider.name()))?;
     keep(&j.ws, &path, &rel, "model", &made_from, &g)?;
     cost += g.cost_usd;
     Ok(summary(&j.ws, &rel, cost, json!({"picture": picture, "textured": textured, "faces": faces})))
@@ -955,5 +956,42 @@ mod tests {
         within_budget(&mut ctx, &inbox, &mut w, 10.0).unwrap();
         assert!(inbox.pending().is_empty(), "after \"always\" it doesn't ask again");
         assert!((w.assets_spent() - 4.80).abs() < 1e-9);
+    }
+
+    #[test]
+    fn meshy_model_3d_setting_dispatches_to_meshy_provider_with_its_key() {
+        struct StubMeshy;
+        impl AssetProvider for StubMeshy {
+            fn id(&self) -> &'static str {
+                craft_anything_engines::assets::meshy::ID
+            }
+            fn name(&self) -> &'static str {
+                "Meshy"
+            }
+            fn generate(&self, key: &str, req: &AssetRequest) -> Result<Generated, ToolError> {
+                assert_eq!(key, "msy-test-key");
+                Ok(Generated { url: "https://assets.meshy.ai/crate.glb".into(), bytes: b"glTF meshy".to_vec(), cost_usd: req.listed_cost() })
+            }
+        }
+        let (_d, w) = ws();
+        let mut providers = AssetProviders::built_in();
+        providers.register(std::sync::Arc::new(StubMeshy));
+        let mut session = crate::testing::session();
+        session.settings.assets.model_3d = Some("meshy-latest".into());
+        let e = crate::Engine::new(session);
+        e.session().ext.insert(std::sync::Arc::new(InboxDir(w.inbox_dir())));
+        e.session().ext.insert(std::sync::Arc::new(AssetKeys([(craft_anything_engines::assets::meshy::ID.to_string(), "msy-test-key".to_string())].into())));
+        e.session().ext.insert(std::sync::Arc::new(providers));
+        let out = e
+            .call(
+                "assets_model_generate",
+                json!({"image": "https://example.com/crate.png", "save_as": "Assets/crate.glb"}),
+                crate::CallOptions::new(crate::Caller::Mcp),
+            )
+            .unwrap();
+        let ToolOutput::Value(v) = out else { panic!("expected JSON output") };
+        assert_eq!(v["saved"].as_str(), Some("Assets/crate.glb"));
+        assert_eq!(v["cost_usd"].as_f64(), Some(0.60));
+        assert_eq!(std::fs::read(w.app_dir().join("Assets/crate.glb")).unwrap(), b"glTF meshy");
     }
 }
